@@ -98,28 +98,30 @@ jobs:
           const required = ['schema_version', 'repository', 'classification', 'runtime', 'commands', 'surfaces', 'promotion', 'evidence'];
           const missing = required.filter((key) => !(key in profile));
           if (missing.length) throw new Error(`Missing profile keys: ${missing.join(', ')}`);
+          function matchesIdentity(profileId, profileName, formerNames, runtimeId, runtimeName) {
+            if (profileId !== undefined && runtimeId !== undefined) return String(profileId) === String(runtimeId);
+            return profileName === runtimeName || formerNames.includes(runtimeName);
+          }
           const idPresent = profile.repository_id !== undefined && process.env.GITHUB_REPOSITORY_ID !== undefined;
           const idMatch = idPresent && String(profile.repository_id) === String(process.env.GITHUB_REPOSITORY_ID);
           const formerNames = Array.isArray(profile.former_repository_names) ? profile.former_repository_names : [];
           const nameMatch = profile.repository === process.env.GITHUB_REPOSITORY || formerNames.includes(process.env.GITHUB_REPOSITORY);
-          // Stable IDs are authoritative when both sides expose one. A name match must not
-          // rescue a profile whose explicit repository_id disagrees with the runtime ID.
-          const identityMatch = idPresent ? idMatch : nameMatch;
+          const identityMatch = matchesIdentity(profile.repository_id, profile.repository, formerNames, process.env.GITHUB_REPOSITORY_ID, process.env.GITHUB_REPOSITORY);
           if (!identityMatch) throw new Error(`Profile identity mismatch: profile repository=${profile.repository} former_repository_names=${JSON.stringify(formerNames)} repository_id=${profile.repository_id ?? 'unset'}; runtime GITHUB_REPOSITORY=${process.env.GITHUB_REPOSITORY} GITHUB_REPOSITORY_ID=${process.env.GITHUB_REPOSITORY_ID}`);
           if (idPresent && idMatch && nameMatch === false) console.log('Repository identity verified by stable ID; name is historical or renamed.');
+          const runtimeName = 'owner/current';
           const cases = [
-            { profileId: process.env.GITHUB_REPOSITORY_ID, profileName: '__no_match__', former: [], expected: true },
-            { profileId: undefined, profileName: '__no_match__', former: [process.env.GITHUB_REPOSITORY], expected: true },
-            { profileId: undefined, profileName: process.env.GITHUB_REPOSITORY, former: [], expected: true },
-            { profileId: undefined, profileName: '__no_match__', former: [], expected: false },
-            { profileId: '0', profileName: process.env.GITHUB_REPOSITORY, former: [], expected: false },
+            [123, 'old/repo', [], '123', true],
+            [undefined, 'old/repo', [runtimeName], '123', true],
+            [undefined, runtimeName, [], '123', true],
+            [undefined, 'old/repo', [], '123', false],
+            [456, runtimeName, [], '123', false],
+            [123, runtimeName, [], undefined, true],
           ];
-          for (const c of cases) {
-            const present = c.profileId !== undefined && process.env.GITHUB_REPOSITORY_ID !== undefined;
-            const match = present
-              ? String(c.profileId) === String(process.env.GITHUB_REPOSITORY_ID)
-              : c.profileName === process.env.GITHUB_REPOSITORY || c.former.includes(process.env.GITHUB_REPOSITORY);
-            if (match !== c.expected) throw new Error(`Identity precedence test failed: ${JSON.stringify(c)}`);
+          for (const [profileId, profileName, former, runtimeId, expected] of cases) {
+            if (matchesIdentity(profileId, profileName, former, runtimeId, runtimeName) !== expected) {
+              throw new Error('Identity precedence test failed: ' + JSON.stringify([profileId, profileName, former, runtimeId, expected]));
+            }
           }
           if (!Array.isArray(profile.promotion?.required_gates) || profile.promotion.required_gates.length === 0) {
             throw new Error('promotion.required_gates must contain at least one gate');
